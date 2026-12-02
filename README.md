@@ -1,1 +1,1 @@
-# Rapidcue_Cuesheet_Converter
+# RapidCue Converter v1.0
