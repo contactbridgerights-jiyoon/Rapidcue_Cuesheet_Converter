@@ -131,6 +131,8 @@ def convert(source,template):
    records=[names.get(norm(re.sub(r'\s*\([^)]*\)\s*$','',n))) for n in writers]
    exception=norm(c.get('share exception')) in ('Y','O','YES','W06','TRUE','1')
    shares,share_review=share_for(writers,records,exception)
+   if any(x is not None for x in shares) and (any(x is None for x in shares) or not math.isclose(sum(shares),1.0,abs_tol=1e-9)):
+    raise ValueError(f'EP {ep} Seq {seq}: Writer Share must total 100%')
    for j,n in enumerate(writers):
     r=row+j;rec=records[j];alias=re.match(r'^(.+?)\s*\([^)]*\)\s*$',n)
     if rec:fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
