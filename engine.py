@@ -10,7 +10,10 @@ def sec(v):
  if isinstance(v,datetime.time):return math.floor(v.hour*3600+v.minute*60+v.second+v.microsecond/1e6+.5)
  if isinstance(v,datetime.timedelta):return math.floor(v.total_seconds()+.5)
  if isinstance(v,(int,float)):return math.floor(v*86400+.5)
- h,m,s=map(float,str(v).split(':'));return math.floor(h*3600+m*60+s+.5)
+ parts=str(v).strip().split(':')
+ if len(parts)==4:
+  h,m,s,f=parts; return math.floor(int(h)*3600+int(m)*60+int(s)+float('0.'+f)+.5)
+ h,m,s=map(float,parts);return math.floor(h*3600+m*60+s+.5)
 def splitname(n):
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
  if norm(n) in ('VERYBERRY','RARASWEET'):return n,None,False
@@ -102,13 +105,27 @@ def convert(source,template):
    if i==matches[0]:out.append(.5)
    else:out.append((q+int(rem>0))/10000);rem=max(0,rem-1)
   return out,False
- episodes={}; ep=None; cols={}
+ episodes={}; ep=None; cols={}; pending=None
+ aliases={'title':'title of song','in':'time in','out':'time out','inst/voc구분':'i/v','inst/voc':'i/v','i/v':'i/v'}
  for i,r in enumerate(s.iter_rows(max_col=30,values_only=True),1):
-  m=re.fullmatch(r'EP\s*\.?\s*(\d+)',str(r[0] or '').strip(),re.I)
-  if m or (ep is None and any(str(x).strip().lower()=='title of song' for x in r)):
-   ep=int(m.group(1)) if m else 1;episodes.setdefault(ep,[]);cols={str(x).strip().lower():j for j,x in enumerate(r) if x};continue
-  if ep is not None and ('title of song' in cols) and (r[cols['title of song']] is not None or re.fullmatch(r'#?\d+',str(r[0] or ''))):episodes[ep].append((i,{k:r[j] for k,j in cols.items()}))
- if not episodes:raise ValueError('EP 또는 큐시트 헤더 없음')
+  h={aliases.get(re.sub(r'\s+','',str(x)).lower(),str(x).strip().lower()):j for j,x in enumerate(r) if x is not None}
+  if {'title of song','time in','time out','composer'} <= h.keys():
+   marker=re.fullmatch(r'EP\s*\.?\s*(\d+)',str(r[0] or '').strip(),re.I)
+   if marker:ep=int(marker.group(1));pending=None
+   elif pending is not None:ep=pending;pending=None
+   elif ep is None:ep=1
+   episodes.setdefault(ep,[]);cols=h;continue
+  label=str(r[0] or '').strip()
+  m=re.fullmatch(r'EP\s*\.?\s*(\d+)',label,re.I)
+  if m and {'title of song','time in','time out','composer'} <= h.keys():pass
+  if m:
+   pending=int(m.group(1));cols={};continue
+  if label and all(x is None or str(x).strip()=='' for x in r[1:]):
+   m=re.fullmatch(r'[^\n]+?\s+(\d+)\s*(?:회|화)?',label)
+   if m:pending=int(m.group(1));cols={};continue
+  if ep is not None and cols and re.fullmatch(r'#?\d+(?:\.0)?',label):
+   episodes[ep].append((i,{k:r[j] for k,j in cols.items()}))
+ if not episodes or not any(episodes.values()):raise ValueError('EP 또는 큐시트 헤더 없음')
  mapping={'Cue Sheet Classification':'D4','Date Prepared':'D5','Initial Airdate':'D8','Category':'D9','Version':'D10','Network/Source':'D11','Program (series, film, etc.) Title':'N4','Program Title AKA(s)':'N5','Episode Title AKA(s)':'N7','Production Number':'N9','Production Company':'N11','Mailing Address':'N12','Cue Sheet Prepared By':'N13','Email Address':'N14'}
  required={'Cue Sheet Classification','Date Prepared','Category','Version','Program (series, film, etc.) Title','Cue Sheet Prepared By','Email Address'}
  results=[]
