@@ -6,19 +6,32 @@ from pathlib import Path
 NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 def tag(n):return '{'+NS+'}'+n
 def norm(v):return re.sub(r'\s+','',str(v or '')).upper()
-def sec(v):
- if isinstance(v,datetime.time):return math.floor(v.hour*3600+v.minute*60+v.second+v.microsecond/1e6+.5)
- if isinstance(v,datetime.timedelta):return math.floor(v.total_seconds()+.5)
- if isinstance(v,(int,float)):return math.floor(v*86400+.5)
- parts=str(v).strip().split(':')
- if len(parts)==4:
-  h,m,s,f=parts; return math.floor(int(h)*3600+int(m)*60+int(s)+float('0.'+f)+.5)
- h,m,s=map(float,parts);return math.floor(h*3600+m*60+s+.5)
+def rawsec(v):
+ if isinstance(v,datetime.time):return v.hour*3600+v.minute*60+v.second+v.microsecond/1e6
+ if isinstance(v,datetime.timedelta):return v.total_seconds()
+ if isinstance(v,(int,float)):return v*86400
+ m=re.fullmatch(r'(\d+):(\d{1,2}):(\d{1,2})(?:[.:;,](\d+))?',str(v).strip())
+ if not m:raise ValueError('Invalid time: '+str(v))
+ h,mi,se,f=m.groups()
+ if int(mi)>=60 or int(se)>=60:raise ValueError('Invalid time: '+str(v))
+ return int(h)*3600+int(mi)*60+int(se)+(float('0.'+f) if f else 0)
+def sec(v):return math.floor(rawsec(v)+.5)
+def splitwriters(v):
+ parts=[];buf=[];depth=0
+ for ch in str(v or ''):
+  if ch=='(':depth+=1
+  elif ch==')':depth=max(0,depth-1)
+  if ch in '/,' and depth==0:parts.append(''.join(buf).strip());buf=[]
+  else:buf.append(ch)
+ parts.append(''.join(buf).strip())
+ return parts
 def splitname(n):
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
  if norm(n) in ('VERYBERRY','RARASWEET'):return n,None,False
  if len(p)>=2 and p[0].upper() in surnames:return ' '.join(p[1:]),p[0],False
- return n,None,bool(re.search(r'[가-힣]',n)) or len(p)>1
+ if norm(n) in ('CLAUDEDEBUSSY','ANDYLOVE','GEORGFRIEDRICHHANDEL','WOLFGANGAMADEUSMOZART'):return ' '.join(p[:-1]),p[-1],False
+ if len(p)>1 and not re.search(r'[가-힣]',n):return ' '.join(p[:-1]),p[-1],True
+ return n,None,bool(re.search(r'[가-힣]',n))
 
 def patch(template,values,yellow):
  with zipfile.ZipFile(io.BytesIO(template)) as z:
@@ -142,12 +155,15 @@ def convert(source,template):
    usage={'I':'BI','V':'BV'}.get(norm(c.get('i/v')));put('C',usage)
    if not usage:flag(f'C{row}','Usage 확인')
    try:
-    a,b=sec(c.get('time in')),sec(c.get('time out'))
-    if a<0 or b<a or b>=36000:raise ValueError()
+    ra,rb=rawsec(c.get('time in')),rawsec(c.get('time out'))
+    a,b=math.floor(ra+.5),math.floor(rb+.5)
+    if ra<0 or rb<=ra or b>=36000:raise ValueError()
+    if b==a:b=a+1
+    if b>=36000:raise ValueError()
     for col,val in zip('DEFGHI',(a//3600,a//60%60,a%60,b//3600,b//60%60,b%60)):put(col,val)
     total+=b-a
    except Exception:flag(f'D{row}','시간 확인');flag(f'G{row}','시간 확인')
-   writers=[x.strip() for x in str(c.get('composer') or '').split('/')] or ['']
+   writers=splitwriters(c.get('composer'))
    records=[names.get(norm(re.sub(r'\s*\([^)]*\)\s*$','',n))) for n in writers]
    exception=norm(c.get('share exception')) in ('Y','O','YES','W06','TRUE','1')
    shares,share_review=share_for(writers,records,exception)
