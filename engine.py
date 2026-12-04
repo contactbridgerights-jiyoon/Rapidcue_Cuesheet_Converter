@@ -13,8 +13,9 @@ def sec(v):
  h,m,s=map(float,str(v).split(':'));return math.floor(h*3600+m*60+s+.5)
 def splitname(n):
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
+ if norm(n) in ('VERYBERRY','RARASWEET'):return n,None,False
  if len(p)>=2 and p[0].upper() in surnames:return ' '.join(p[1:]),p[0],False
- return None,n,bool(re.search(r'[가-힣]',n)) or len(p)>1
+ return n,None,bool(re.search(r'[가-힣]',n)) or len(p)>1
 
 def patch(template,values,yellow):
  with zipfile.ZipFile(io.BytesIO(template)) as z:
@@ -62,7 +63,9 @@ def convert(source,template):
  names={}; rules={}; selectors=[]
  for rec in table(['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','Publisher','Publisher Affiliation']):
   if rec['작가명']=='그 외 작가':continue
-  ln,fn=rec['Writer LN'],rec['Writer FN']; item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',rec['Publisher'],rec['Publisher Affiliation'])
+  ln,fn=rec['Writer LN'],rec['Writer FN']
+  if ln and not fn and norm(ln) in ('VERYBERRY','RARASWEET'):fn,ln=ln,None
+  item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',rec['Publisher'],rec['Publisher Affiliation'])
   for key in (rec['작가명'],' '.join(x for x in (ln,fn) if x)):
    if not key:continue
    k=norm(key)
@@ -136,7 +139,7 @@ def convert(source,template):
    for j,n in enumerate(writers):
     r=row+j;rec=records[j];alias=re.match(r'^(.+?)\s*\([^)]*\)\s*$',n)
     if rec:fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
-    elif alias:fn,ln,pro,ok,pub=None,alias.group(1).strip(),None,False,None;uncertain=False;pubpro=None
+    elif alias:fn,ln,pro,ok,pub=alias.group(1).strip(),None,None,False,None;uncertain=False;pubpro=None
     else:fn,ln,uncertain=splitname(n);pro=None;ok=False;pub=None;pubpro=None
     put('L','Composer',r);put('M',fn or None,r);put('N',ln or None,r);put('Q',pro if ok else None,r);put('R',shares[j],r)
     if not n or uncertain:flag(f'N{r}','작가명 확인');flag(f'M{r}','작가명 확인')
