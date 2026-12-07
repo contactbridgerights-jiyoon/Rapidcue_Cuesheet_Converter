@@ -21,13 +21,13 @@ def splitwriters(v):
  for ch in str(v or ''):
   if ch=='(':depth+=1
   elif ch==')':depth=max(0,depth-1)
-  if ch in '/,' and depth==0:parts.append(''.join(buf).strip());buf=[]
+  if ch in '/' and depth==0:parts.append(''.join(buf).strip());buf=[]
   else:buf.append(ch)
  parts.append(''.join(buf).strip())
  return parts
 def splitname(n):
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
- if norm(n) in ('VERYBERRY','RARASWEET'):return n,None,False
+ if norm(n) in ('VERYBERRY','RARASWEET'):return None,n,False
  if len(p)>=2 and p[0].upper() in surnames:return ' '.join(p[1:]),p[0],False
  if norm(n) in ('CLAUDEDEBUSSY','ANDYLOVE','GEORGFRIEDRICHHANDEL','WOLFGANGAMADEUSMOZART'):return ' '.join(p[:-1]),p[-1],False
  if len(p)>1 and not re.search(r'[가-힣]',n):return ' '.join(p[:-1]),p[-1],True
@@ -59,7 +59,7 @@ def patch(template,values,yellow):
  return out.getvalue()
 
 def convert(source,template):
- w=load_workbook(io.BytesIO(source),data_only=True); info=w['작품정보']; master=w['관리작가 정보']; sheets=[s for s in w if s.title not in ('작품정보','관리작가 정보')]; s=next((s for s in sheets if s.title.lower()=='eng'),None)
+ w=load_workbook(io.BytesIO(source),data_only=True,read_only=True); info=w['작품정보']; master=w['관리작가 정보']; sheets=[s for s in w if s.title not in ('작품정보','관리작가 정보')]; s=next((s for s in sheets if s.title.lower()=='eng'),None)
  if s is None:
   if len(sheets)!=1:raise ValueError('영문 큐시트를 식별할 수 없습니다.')
   s=sheets[0]
@@ -77,11 +77,11 @@ def convert(source,template):
     return
   raise ValueError('관리작가 정보 표 누락: '+', '.join(headers))
  names={}; rules={}; selectors=[]
- for rec in table(['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','Publisher','Publisher Affiliation']):
+ publishers={norm(r['출판사명']):re.sub(r'^\d+\s*-\s*','',r['PR Affiliation'] or '') or None for r in table(['구분','출판사명','PR Affiliation']) if r['구분']=='SP'}
+ for rec in table(['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','SP Publisher']):
   if rec['작가명']=='그 외 작가':continue
   ln,fn=rec['Writer LN'],rec['Writer FN']
-  if ln and not fn and norm(ln) in ('VERYBERRY','RARASWEET'):fn,ln=ln,None
-  item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',rec['Publisher'],rec['Publisher Affiliation'])
+  item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',rec['SP Publisher'],publishers.get(norm(rec['SP Publisher'])))
   for key in (rec['작가명'],' '.join(x for x in (ln,fn) if x)):
    if not key:continue
    k=norm(key)
@@ -89,7 +89,14 @@ def convert(source,template):
    names[k]=item
  for rec in table(['Case','작가 구성','Writer Share 입력 규칙']):
   rules[rec['Case']]=rec
- for rec in table(['규칙 ID','적용 조건','적용 Share 규칙']):
+ legacy=False
+ if not any('규칙 ID' in r for r in rows):
+  expected=[[50],[25,25],[25,12.5],[25,25],[25,25]]
+  if all([float(x) for x in re.findall(r'(\d+(?:\.\d+)?)\s*%',rules.get(f'W{i:02d}',{}).get('Writer Share 입력 규칙',''))]==v for i,v in enumerate(expected,1)) and norm('하근영') in names:
+   legacy=True
+   selectors.append((names[norm('하근영')],[]))
+  else:raise ValueError('Share 적용 조건 누락: S01 확인 필요')
+ for rec in ([] if legacy else table(['규칙 ID','적용 조건','적용 Share 규칙'])):
   m=re.fullmatch(r'(.+?)이?\s*해당\s*Cue에\s*참여한\s*경우',rec['적용 조건'] or '',re.I)
   # Also support the Korean subject particle 가.
   if not m:raise ValueError('지원하지 않는 Share 적용 조건: '+str(rec))
@@ -109,7 +116,7 @@ def convert(source,template):
  def share_for(writers,records,exception):
   if exception:return [None]*len(writers),True
   matches=[i for anchor,_ in selectors for i,rec in enumerate(records) if rec is not None and rec==anchor]
-  if not matches:return [None]*len(writers),False
+  if not matches:return [None]*len(writers),True
   if len(matches)!=1 or any(not n for n in writers):return [None]*len(writers),True
   if len(writers)==1:return [1.0],False
   # Allocate integer basis points so displayed percentages sum to 100.00%.
@@ -122,6 +129,7 @@ def convert(source,template):
  aliases={'title':'title of song','in':'time in','out':'time out','inst/voc구분':'i/v','inst/voc':'i/v','i/v':'i/v'}
  for i,r in enumerate(s.iter_rows(max_col=30,values_only=True),1):
   h={aliases.get(re.sub(r'\s+','',str(x)).lower(),str(x).strip().lower()):j for j,x in enumerate(r) if x is not None}
+  if {'title of song','time in','time out','duration','publisher','lyricist','arrangement','i/v'} <= h.keys() and 'composer' not in h and h['duration']==4 and r[5] is None and norm(r[6])=='PUBLISHER':h['composer']=5
   if {'title of song','time in','time out','composer'} <= h.keys():
    marker=re.fullmatch(r'EP\s*\.?\s*(\d+)',str(r[0] or '').strip(),re.I)
    if marker:ep=int(marker.group(1));pending=None
@@ -144,6 +152,7 @@ def convert(source,template):
  results=[]
  for ep,cues in episodes.items():
   v={a:meta.get(k) for k,a in mapping.items()}; y=set(); issues=[];row=20;total=0
+  if legacy:issues.append('구형 EBR 50% Share 표 감지: 합의된 RapidCue 100% 규칙 적용. W06 예외 별도 확인 필요.')
   def flag(a,msg):y.add(a);issues.append(f'{a}: {msg}')
   for k in required:
    if not meta.get(k):flag(mapping[k],'필수 정보 누락')
@@ -158,7 +167,7 @@ def convert(source,template):
     ra,rb=rawsec(c.get('time in')),rawsec(c.get('time out'))
     a,b=math.floor(ra+.5),math.floor(rb+.5)
     if ra<0 or rb<=ra or b>=36000:raise ValueError()
-    if b==a:b=a+1
+    if b==a:raise ValueError('Rounded duration is zero')
     if b>=36000:raise ValueError()
     for col,val in zip('DEFGHI',(a//3600,a//60%60,a%60,b//3600,b//60%60,b%60)):put(col,val)
     total+=b-a
@@ -172,11 +181,11 @@ def convert(source,template):
    for j,n in enumerate(writers):
     r=row+j;rec=records[j];alias=re.match(r'^(.+?)\s*\([^)]*\)\s*$',n)
     if rec:fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
-    elif alias:fn,ln,pro,ok,pub=alias.group(1).strip(),None,None,False,None;uncertain=False;pubpro=None
+    elif alias:fn,ln,pro,ok,pub=None,alias.group(1).strip(),None,False,None;uncertain=False;pubpro=None
     else:fn,ln,uncertain=splitname(n);pro=None;ok=False;pub=None;pubpro=None
-    put('L','Composer',r);put('M',fn or None,r);put('N',ln or None,r);put('Q',pro if ok else None,r);put('R',shares[j],r)
+    put('L','Composer',r);put('M',fn or None,r);put('N',ln or None,r);put('Q',pro,r);put('R',shares[j],r)
     if not n or uncertain:flag(f'N{r}','작가명 확인');flag(f'M{r}','작가명 확인')
-    if not ok or not pro:flag(f'Q{r}','Writer PRO 수동 확인')
+    if ok and not pro:flag(f'Q{r}','Writer PRO 수동 확인')
     if share_review and shares[j] is None:flag(f'R{r}','수동 지분 확인')
     pr=row+len(writers)+j;put('L','Publisher',pr);put('R',shares[j],pr)
     if ok:
