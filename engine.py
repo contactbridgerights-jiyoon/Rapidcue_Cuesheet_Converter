@@ -27,11 +27,11 @@ def splitwriters(v):
  return parts
 def splitname(n):
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
- if norm(n) in ('VERYBERRY','RARASWEET'):return None,n,False
+ if norm(n) in ('VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA'):return None,n,False
  if len(p)>=2 and p[0].upper() in surnames:return ' '.join(p[1:]),p[0],False
  if norm(n) in ('CLAUDEDEBUSSY','ANDYLOVE','GEORGFRIEDRICHHANDEL','WOLFGANGAMADEUSMOZART'):return ' '.join(p[:-1]),p[-1],False
  if len(p)>1 and not re.search(r'[가-힣]',n):return ' '.join(p[:-1]),p[-1],True
- return n,None,bool(re.search(r'[가-힣]',n))
+ return None,n,bool(re.search(r'[가-힣]',n))
 
 def patch(template,values,yellow):
  with zipfile.ZipFile(io.BytesIO(template)) as z:
@@ -180,7 +180,10 @@ def convert(source,template):
     raise ValueError(f'EP {ep} Seq {seq}: Writer Share must total 100%')
    for j,n in enumerate(writers):
     r=row+j;rec=records[j];alias=re.match(r'^(.+?)\s*\([^)]*\)\s*$',n)
-    if rec:fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
+    if rec:
+     fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
+     if alias or norm(n) in ('VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA'):
+      fn,ln=None,alias.group(1).strip() if alias else n
     elif alias:fn,ln,pro,ok,pub=None,alias.group(1).strip(),None,False,None;uncertain=False;pubpro=None
     else:fn,ln,uncertain=splitname(n);pro=None;ok=False;pub=None;pubpro=None
     put('L','Composer',r);put('M',fn or None,r);put('N',ln or None,r);put('Q',pro,r);put('R',shares[j],r)
