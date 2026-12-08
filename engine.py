@@ -16,12 +16,12 @@ def rawsec(v):
  if int(mi)>=60 or int(se)>=60:raise ValueError('Invalid time: '+str(v))
  return int(h)*3600+int(mi)*60+int(se)+(float('0.'+f) if f else 0)
 def sec(v):return math.floor(rawsec(v)+.5)
-def splitwriters(v):
+def splitwriters(v, separators="/"):
  parts=[];buf=[];depth=0
  for ch in str(v or ''):
   if ch=='(':depth+=1
   elif ch==')':depth=max(0,depth-1)
-  if ch in '/' and depth==0:parts.append(''.join(buf).strip());buf=[]
+  if ch in separators and depth==0:parts.append(''.join(buf).strip());buf=[]
   else:buf.append(ch)
  parts.append(''.join(buf).strip())
  return parts
@@ -125,18 +125,21 @@ def convert(source,template):
    if i==matches[0]:out.append(.5)
    else:out.append((q+int(rem>0))/10000);rem=max(0,rem-1)
   return out,False
- episodes={}; ep=None; cols={}; pending=None
- aliases={'title':'title of song','in':'time in','out':'time out','inst/voc구분':'i/v','inst/voc':'i/v','i/v':'i/v'}
+ episodes={}; ep=None; cols={}; pending=None; korean_layout=False
+ aliases={'title':'title of song','in':'time in','out':'time out','inst/voc구분':'i/v','inst/voc':'i/v','i/v':'i/v','음원명':'title of song','tcin':'time in','tcout':'time out','dur':'duration','작곡가':'composer'}
  for i,r in enumerate(s.iter_rows(max_col=30,values_only=True),1):
   h={aliases.get(re.sub(r'\s+','',str(x)).lower(),str(x).strip().lower()):j for j,x in enumerate(r) if x is not None}
   if {'title of song','time in','time out','duration','publisher','lyricist','arrangement','i/v'} <= h.keys() and 'composer' not in h and h['duration']==4 and r[5] is None and norm(r[6])=='PUBLISHER':h['composer']=5
   if {'title of song','time in','time out','composer'} <= h.keys():
+   korean_layout=any(norm(x)=='음원명' for x in r)
    marker=re.fullmatch(r'EP\s*\.?\s*(\d+)',str(r[0] or '').strip(),re.I)
    if marker:ep=int(marker.group(1));pending=None
    elif pending is not None:ep=pending;pending=None
    elif ep is None:ep=1
    episodes.setdefault(ep,[]);cols=h;continue
   label=str(r[0] or '').strip()
+  nonempty=[str(x).strip() for x in r if x is not None and str(x).strip()]
+  if len(nonempty)==1 and re.fullmatch(r'EP\s*\.?\s*\d+',nonempty[0],re.I):label=nonempty[0]
   m=re.fullmatch(r'EP\s*\.?\s*(\d+)',label,re.I)
   if m and {'title of song','time in','time out','composer'} <= h.keys():pass
   if m:
@@ -145,7 +148,7 @@ def convert(source,template):
    m=re.fullmatch(r'[^\n]+?\s+(\d+)\s*(?:회|화)?',label)
    if m:pending=int(m.group(1));cols={};continue
   if ep is not None and cols and re.fullmatch(r'#?\d+(?:\.0)?',label):
-   episodes[ep].append((i,{k:r[j] for k,j in cols.items()}))
+   episodes[ep].append((i,{**{k:r[j] for k,j in cols.items()}, '_korean_layout':korean_layout}))
  if not episodes or not any(episodes.values()):raise ValueError('EP 또는 큐시트 헤더 없음')
  mapping={'Cue Sheet Classification':'D4','Date Prepared':'D5','Initial Airdate':'D8','Category':'D9','Version':'D10','Network/Source':'D11','Program (series, film, etc.) Title':'N4','Program Title AKA(s)':'N5','Episode Title AKA(s)':'N7','Production Number':'N9','Production Company':'N11','Mailing Address':'N12','Cue Sheet Prepared By':'N13','Email Address':'N14'}
  required={'Cue Sheet Classification','Date Prepared','Category','Version','Program (series, film, etc.) Title','Cue Sheet Prepared By','Email Address'}
@@ -164,6 +167,8 @@ def convert(source,template):
    usage={'I':'BI','V':'BV'}.get(norm(c.get('i/v')));put('C',usage)
    if not usage:flag(f'C{row}','Usage 확인')
    try:
+    if c.get('_korean_layout') and any(re.search(r'[.:]\d{2}$',str(c.get(k))) and len(re.split(r'[:.]',str(c.get(k))))==4 for k in ('time in','time out')):
+     raise ValueError('Frame rate unconfirmed')
     ra,rb=rawsec(c.get('time in')),rawsec(c.get('time out'))
     a,b=math.floor(ra+.5),math.floor(rb+.5)
     if ra<0 or rb<=ra or b>=36000:raise ValueError()
@@ -171,8 +176,9 @@ def convert(source,template):
     if b>=36000:raise ValueError()
     for col,val in zip('DEFGHI',(a//3600,a//60%60,a%60,b//3600,b//60%60,b%60)):put(col,val)
     total+=b-a
-   except Exception:flag(f'D{row}','시간 확인');flag(f'G{row}','시간 확인')
-   writers=splitwriters(c.get('composer'))
+   except Exception:
+    for col in 'DEFGHI':flag(f'{col}{row}','시간 확인 (신규 양식은 프레임레이트 확인 필요)' if c.get('_korean_layout') else '시간 확인')
+   writers=splitwriters(c.get('composer'), '/,' if c.get('_korean_layout') else '/')
    records=[names.get(norm(re.sub(r'\s*\([^)]*\)\s*$','',n))) for n in writers]
    exception=norm(c.get('share exception')) in ('Y','O','YES','W06','TRUE','1')
    shares,share_review=share_for(writers,records,exception)
