@@ -195,7 +195,7 @@ def convert(source,template, frame_rate=24):
     total+=b-a
    except Exception:
     for col in 'DEFGHI':flag(f'{col}{row}','시간 확인 (신규 양식은 프레임레이트 확인 필요)' if c.get('_korean_layout') else '시간 확인')
-   writers=splitwriters(c.get('composer'), '/,' if c.get('_korean_layout') else '/')
+   writers=splitwriters(c.get('composer'), '/,')
    records=[names.get(norm(re.sub(r'\s*\([^)]*\)\s*$','',n))) for n in writers]
    exception=norm(c.get('share exception')) in ('Y','O','YES','W06','TRUE','1')
    shares,share_review=share_for(writers,records,exception)
