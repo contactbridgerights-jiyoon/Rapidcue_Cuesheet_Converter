@@ -6,7 +6,7 @@ from pathlib import Path
 NS='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 def tag(n):return '{'+NS+'}'+n
 def norm(v):return re.sub(r'\s+','',str(v or '')).upper()
-def rawsec(v):
+def rawsec(v, fps=None):
  if isinstance(v,datetime.time):return v.hour*3600+v.minute*60+v.second+v.microsecond/1e6
  if isinstance(v,datetime.timedelta):return v.total_seconds()
  if isinstance(v,(int,float)):return v*86400
@@ -14,7 +14,8 @@ def rawsec(v):
  if not m:raise ValueError('Invalid time: '+str(v))
  h,mi,se,f=m.groups()
  if int(mi)>=60 or int(se)>=60:raise ValueError('Invalid time: '+str(v))
- return int(h)*3600+int(mi)*60+int(se)+(float('0.'+f) if f else 0)
+ if fps is not None and f and int(f)>=fps:raise ValueError('Frame out of range')
+ return int(h)*3600+int(mi)*60+int(se)+(int(f)/fps if f and fps else float('0.'+f) if f else 0)
 def sec(v):return math.floor(rawsec(v)+.5)
 def splitwriters(v, separators="/"):
  parts=[];buf=[];depth=0
@@ -25,7 +26,10 @@ def splitwriters(v, separators="/"):
   else:buf.append(ch)
  parts.append(''.join(buf).strip())
  return parts
+# Explicit reviewable source-name splits; no generic surname guessing for aliases.
+COMPACT_NAMES = {'JOHYERAN':('HYE RAN','JO'), 'KIMSEONGHYE':('SEONG HYE','KIM'), 'KIMSEOHUI':('SEO HUI','KIM'), 'CHOIBOYUN':('BO YUN','CHOI'), 'YUJIEUN':('JI EUN','YU'), 'KIMSEJONG':('SE JONG','KIM'), 'LEEJUNHYEONG':('JUN HYEONG','LEE'), 'PARKJUNHA':('JUN HA','PARK'), 'ODONGJUN':('DONG JUN','O'), 'KIMJIHWAN':('JI HWAN','KIM'), 'LEEGAYEONG':('GA YEONG','LEE')}
 def splitname(n):
+ if norm(n) in COMPACT_NAMES:return (*COMPACT_NAMES[norm(n)],True)
  p=n.split(); surnames=set('KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN'.split())
  if norm(n) in ('VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA'):return None,n,False
  if len(p)>=2 and p[0].upper() in surnames:return ' '.join(p[1:]),p[0],False
@@ -58,7 +62,8 @@ def patch(template,values,yellow):
    for item in z.infolist():o.writestr(item,E.tostring(root if item.filename=='xl/worksheets/sheet1.xml' else styles,encoding='UTF-8',xml_declaration=True) if item.filename in ('xl/worksheets/sheet1.xml','xl/styles.xml') else z.read(item.filename))
  return out.getvalue()
 
-def convert(source,template):
+def convert(source,template, frame_rate=24):
+ if frame_rate not in (None,24,25,30,50,60):raise ValueError('Unsupported frame rate')
  w=load_workbook(io.BytesIO(source),data_only=True,read_only=True); info=w['작품정보']; master=w['관리작가 정보']; sheets=[s for s in w if s.title not in ('작품정보','관리작가 정보')]; s=next((s for s in sheets if s.title.lower()=='eng'),None)
  if s is None:
   if len(sheets)!=1:raise ValueError('영문 큐시트를 식별할 수 없습니다.')
@@ -87,6 +92,9 @@ def convert(source,template):
    k=norm(key)
    if k in names and names[k]!=item:raise ValueError('중복 작가 매칭: '+key)
    names[k]=item
+ # Identity matching is separate from output spelling.
+ if norm('이가영') in names:
+  names['LEEGAYEONG']=names[norm('이가영')]
  for rec in table(['Case','작가 구성','Writer Share 입력 규칙']):
   rules[rec['Case']]=rec
  legacy=False
@@ -155,6 +163,7 @@ def convert(source,template):
  results=[]
  for ep,cues in episodes.items():
   v={a:meta.get(k) for k,a in mapping.items()}; y=set(); issues=[];row=20;total=0
+  if any(c.get('_korean_layout') for _,c in cues):issues.append(f'신규 양식 시간 기준: {frame_rate}fps (가정, 원본 확인 필요)')
   if legacy:issues.append('구형 EBR 50% Share 표 감지: 합의된 RapidCue 100% 규칙 적용. W06 예외 별도 확인 필요.')
   def flag(a,msg):y.add(a);issues.append(f'{a}: {msg}')
   for k in required:
@@ -167,9 +176,10 @@ def convert(source,template):
    usage={'I':'BI','V':'BV'}.get(norm(c.get('i/v')));put('C',usage)
    if not usage:flag(f'C{row}','Usage 확인')
    try:
-    if c.get('_korean_layout') and any(re.search(r'[.:]\d{2}$',str(c.get(k))) and len(re.split(r'[:.]',str(c.get(k))))==4 for k in ('time in','time out')):
+    if frame_rate is None and c.get('_korean_layout') and any(re.search(r'[.:]\d{2}$',str(c.get(k))) and len(re.split(r'[:.]',str(c.get(k))))==4 for k in ('time in','time out')):
      raise ValueError('Frame rate unconfirmed')
-    ra,rb=rawsec(c.get('time in')),rawsec(c.get('time out'))
+    fps=frame_rate if c.get('_korean_layout') else None
+    ra,rb=rawsec(c.get('time in'),fps),rawsec(c.get('time out'),fps)
     a,b=math.floor(ra+.5),math.floor(rb+.5)
     if ra<0 or rb<=ra or b>=36000:raise ValueError()
     if b==a:raise ValueError('Rounded duration is zero')
@@ -188,6 +198,7 @@ def convert(source,template):
     r=row+j;rec=records[j];alias=re.match(r'^(.+?)\s*\([^)]*\)\s*$',n)
     if rec:
      fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
+     if norm(n)=='LEEGAYEONG':fn,ln,uncertain=splitname(n)
      if alias or norm(n) in ('VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA'):
       fn,ln=None,alias.group(1).strip() if alias else n
     elif alias:fn,ln,pro,ok,pub=None,alias.group(1).strip(),None,False,None;uncertain=False;pubpro=None
