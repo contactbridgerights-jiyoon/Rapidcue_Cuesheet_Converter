@@ -82,11 +82,18 @@ def convert(source,template, frame_rate=24):
     return
   raise ValueError('관리작가 정보 표 누락: '+', '.join(headers))
  names={}; rules={}; selectors=[]
- publishers={norm(r['출판사명']):re.sub(r'^\d+\s*-\s*','',r['PR Affiliation'] or '') or None for r in table(['구분','출판사명','PR Affiliation']) if r['구분']=='SP'}
- for rec in table(['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','SP Publisher']):
+ direct_headers=['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','Publisher','Publisher Affiliation']
+ sp_headers=['작가명','Writer LN','Writer FN','PR Affiliation','관리 여부','SP Publisher']
+ def has_headers(headers):
+  return any(set(headers)<= {str(x).strip() for x in r if x is not None} for r in rows)
+ direct=has_headers(direct_headers)
+ publishers={} if direct else {norm(r['출판사명']):re.sub(r'^\d+\s*-\s*','',r['PR Affiliation'] or '') or None for r in table(['구분','출판사명','PR Affiliation']) if r['구분']=='SP'}
+ for rec in table(direct_headers if direct else sp_headers):
   if rec['작가명']=='그 외 작가':continue
   ln,fn=rec['Writer LN'],rec['Writer FN']
-  item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',rec['SP Publisher'],publishers.get(norm(rec['SP Publisher'])))
+  pub=rec['Publisher'] if direct else rec['SP Publisher']
+  pubpro=(re.sub(r'^\d+\s*-\s*','',rec['Publisher Affiliation'] or '') or None) if direct else publishers.get(norm(pub))
+  item=(fn,ln,rec['PR Affiliation'],rec['관리 여부']=='O',pub,pubpro)
   for key in (rec['작가명'],' '.join(x for x in (ln,fn) if x)):
    if not key:continue
    k=norm(key)
