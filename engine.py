@@ -31,7 +31,14 @@ COMPACT_NAMES = {'JOHYERAN':('HYE RAN','JO'), 'KIMSEONGHYE':('SEONG HYE','KIM'),
 # Confirmed aliases and romanized Korean syllable evidence.
 ALIASES = {'VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA','MAGICMANSION','JANNABIJH'}
 KOREAN_GIVEN_SYLLABLE = re.compile(r'(?:[bcdfghjklmnpqrstvwxyz]{0,3})(?:ae|eo|eu|oe|ui|oo|ou|yeo|ye|ya|yo|yu|wae|wa|wo|we|wi|a|e|i|o|u)(?:ng|[gknmlrptbh])?', re.I)
+def writer_base(n):
+ # VENDORS member identifiers distinguish separate writers.
+ if re.fullmatch(r'VENDORS\s*\([^)]*\)',n,re.I):return n
+ return re.sub(r'\s*\([^)]*\)\s*$','',n).strip()
+
 def splitname(n):
+ if re.fullmatch(r'VENDORS\s*\([^)]*\)',n,re.I):return None,n,False
+ n=writer_base(n)
  if norm(n) in COMPACT_NAMES:return (*COMPACT_NAMES[norm(n)],True)
  p=n.split(); surnames=set('JU JOO CHU CHOO KIM LEE PARK CHOI CHOE JEONG JUNG CHUNG JO CHO YOON YUN JANG CHANG LIM IM HAN SHIN SIN SEO SUH OH O KANG GANG KWON KWAN HWANG AHN AN SONG YOO YU RYU BAE BAI BYEON BYUN JEON CHUN NAM MOON MUN BANG HONG BAEK PAIK SON SOHN GO KO HA HEO HUH NO RO NA RA YANG HONG BAN NOH RHO ROH KOO GU KOH GOO HAH HUR HUH HUH NAH RAH RIM LYU LYOU YOU YOUN YOON JOUNG CHOUNG CHEONG CHONG CHEON CHON CHUNN SEONG SUNG SEUNG SEOL SUL SEOK SUK SEOKK SHIM SIM MIN MA MENG MAENG TAK TACK PYO PYEO GONG KONG HYEON HYUN HAM HAHM EOM UM UHM YEOM YUM YEO YUH YEOH JIN CHIN JI CHI GIL KIL GYE KY EUN EUNN BOK BONG BIN PAE PANG PYEON PYUN PYEON PAEK BAECK BAEG BAEG BAEK DO TO DONG NAMGUNG NAMGOONG HWANGBO HWANGPO JEGAL ZEGAL SEONU SUNWOO SEONWOO SAGONG SAKONG DOKGO DOKKO MOK MYUNG MYEONG OK WANG WEON WON WI WEE YONG YONGG GYEON KYUN PUNG POONG PUNG'.split())
  if norm(n) in ALIASES:return None,n,False
@@ -176,7 +183,13 @@ def convert(source,template, frame_rate=24):
  results=[]
  for ep,cues in episodes.items():
   v={a:meta.get(k) for k,a in mapping.items()}; y=set(); issues=[];row=20;total=0
-  if any(c.get('_korean_layout') for _,c in cues):issues.append(f'신규 양식 시간 기준: {frame_rate}fps (가정, 원본 확인 필요)')
+  episode_fps=frame_rate
+  if any(c.get('_korean_layout') for _,c in cues):
+   suffixes=[int(m.group(1)) for _,c in cues for k in ('time in','time out') if (m:=re.fullmatch(r'\d+:\d{1,2}:\d{1,2}[.:](\d{2})',str(c.get(k))))]
+   if frame_rate is not None and suffixes and max(suffixes)>=frame_rate and max(suffixes)<100:
+    episode_fps=None
+    issues.append('회차 시간 기준: 100분의 1초로 추정 (프레임 범위 초과; 원본 확인 필요)')
+   else:issues.append(f'신규 양식 시간 기준: {frame_rate}fps (가정, 원본 확인 필요)')
   if legacy:issues.append('구형 EBR 50% Share 표 감지: 합의된 RapidCue 100% 규칙 적용. W06 예외 별도 확인 필요.')
   def flag(a,msg):y.add(a);issues.append(f'{a}: {msg}')
   for k in required:
@@ -191,18 +204,18 @@ def convert(source,template, frame_rate=24):
    try:
     if frame_rate is None and c.get('_korean_layout') and any(re.search(r'[.:]\d{2}$',str(c.get(k))) and len(re.split(r'[:.]',str(c.get(k))))==4 for k in ('time in','time out')):
      raise ValueError('Frame rate unconfirmed')
-    fps=frame_rate if c.get('_korean_layout') else None
+    fps=episode_fps if c.get('_korean_layout') else None
     ra,rb=rawsec(c.get('time in'),fps),rawsec(c.get('time out'),fps)
     a,b=math.floor(ra+.5),math.floor(rb+.5)
     if ra<0 or rb<=ra or b>=36000:raise ValueError()
-    if b==a:raise ValueError('Rounded duration is zero')
+    if b==a:b=a+1
     if b>=36000:raise ValueError()
     for col,val in zip('DEFGHI',(a//3600,a//60%60,a%60,b//3600,b//60%60,b%60)):put(col,val)
     total+=b-a
    except Exception:
     for col in 'DEFGHI':flag(f'{col}{row}','시간 확인 (신규 양식은 프레임레이트 확인 필요)' if c.get('_korean_layout') else '시간 확인')
    writers=splitwriters(c.get('composer'), '/,')
-   records=[names.get(norm(re.sub(r'\s*\([^)]*\)\s*$','',n))) for n in writers]
+   records=[names.get(norm(n)) or names.get(norm(writer_base(n))) for n in writers]
    exception=norm(c.get('share exception')) in ('Y','O','YES','W06','TRUE','1')
    shares,share_review=share_for(writers,records,exception)
    if any(x is not None for x in shares) and (any(x is None for x in shares) or not math.isclose(sum(shares),1.0,abs_tol=1e-9)):
@@ -212,9 +225,8 @@ def convert(source,template, frame_rate=24):
     if rec:
      fn,ln,pro,ok,pub,pubpro=rec; uncertain=False
      if norm(n)=='LEEGAYEONG':fn,ln,uncertain=splitname(n)
-     if alias or norm(n) in ('VERYBERRY','RARASWEET','NAIV','JAYINS','SPACECOWBOY','SOPHIYA'):
-      fn,ln=None,alias.group(1).strip() if alias else n
-    elif alias:fn,ln,pro,ok,pub=None,alias.group(1).strip(),None,False,None;uncertain=False;pubpro=None
+     if norm(writer_base(n)) in ALIASES:
+      fn,ln=None,writer_base(n)
     else:fn,ln,uncertain=splitname(n);pro=None;ok=False;pub=None;pubpro=None
     put('L','Composer',r);put('M',fn or None,r);put('N',ln or None,r);put('Q',pro,r);put('R',shares[j],r)
     if not n or uncertain:flag(f'N{r}','작가명 확인');flag(f'M{r}','작가명 확인')
